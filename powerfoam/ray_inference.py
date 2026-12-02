@@ -11,6 +11,13 @@ from .rendering_math import ray_sphere_intersect
 
 
 @wp.func
+def center_projection(direction: wp.vec3f, center: wp.vec3f):
+    # A common scalar order for all cells prevents cycles even at grazing angles.
+    # Accumulate in double so nearby cells retain distinct projections.
+    return wp.dot(wp.vec3d(direction), wp.vec3d(center))
+
+
+@wp.func
 def max_channel(value: wp.vec3f):
     a = wp.abs(value)
     return wp.max(a[0], wp.max(a[1], a[2]))
@@ -143,6 +150,9 @@ def make_ray_kernel(attr_dtype, site_count, face_chunk=1, reuse_entry=False, hei
         entry_t = float(0.0)
         omitted_opacity = float(0.0)
         while cell >= 0 and logt > stop_logt:
+            s = spheres[cell]
+            center = wp.vec3f(s[0], s[1], s[2])
+            projection = center_projection(direction, center)
             lo = offsets[cell]
             hi = offsets[cell+1]
             exit_depth = float(1.e10)
@@ -155,11 +165,11 @@ def make_ray_kernel(attr_dtype, site_count, face_chunk=1, reuse_entry=False, hei
             for block in range(lo, hi, wp.static(face_chunk)):
                 for lane in range(wp.static(face_chunk)):
                     edge = block + lane
-                    plane = planes[edge]
-                    n = wp.vec3f(float(plane[0]), float(plane[1]), float(plane[2]))
-                    dp = wp.dot(direction, n)
-                    off = float(plane[3])-wp.dot(eye,n)
                     if edge < hi:
+                        adj = spheres[neighbors[edge]]
+                        adj_center = wp.vec3f(adj[0], adj[1], adj[2])
+                        dp = float(center_projection(direction, adj_center) - projection)
+                        off = float(planes[edge][3]) - wp.dot(eye, adj_center - center)
                         if wp.static(face_ratios):
                             if dp > 0.0:
                                 if off*exit_den < exit_num*dp:
@@ -169,9 +179,9 @@ def make_ray_kernel(attr_dtype, site_count, face_chunk=1, reuse_entry=False, hei
                             elif dp < 0.0 and off*enter_den < enter_num*dp:
                                 enter_num = -off
                                 enter_den = -dp
-                        else:
+                        elif dp != 0.0:
                             t = off/dp
-                            if dp >= 0.0:
+                            if dp > 0.0:
                                 if t < exit_depth:
                                     exit_edge = edge
                                     exit_depth = t
@@ -192,8 +202,6 @@ def make_ray_kernel(attr_dtype, site_count, face_chunk=1, reuse_entry=False, hei
             sigma = float(ns[3])
             if sigma < 1.e-3:
                 continue
-            s = spheres[idx]
-            center = wp.vec3f(s[0],s[1],s[2])
             radius = s[3]
             v = center-eye
             if wp.length_sq(v) < 16.0*radius*radius:

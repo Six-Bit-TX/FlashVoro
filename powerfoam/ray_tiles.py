@@ -3,6 +3,7 @@
 import warp as wp
 
 from .camera import WarpCamera, get_ray_dir
+from .ray_inference import center_projection
 
 
 def make_tile_seed_kernel(attr_dtype):
@@ -29,7 +30,8 @@ def make_tile_seed_kernel(attr_dtype):
         for step in range(128):
             s = spheres[cell]
             sigma = float(attributes[cell][3])
-            v = wp.vec3f(s[0],s[1],s[2])-camera.eye
+            cell_center = wp.vec3f(s[0],s[1],s[2])
+            v = cell_center-camera.eye
             distance = wp.length(v)
             radius = s[3]
             # Every pixel direction lies inside the cone containing all four
@@ -39,11 +41,15 @@ def make_tile_seed_kernel(attr_dtype):
                     break
             best = wp.vec4f(1.e10)
             edge_id = wp.vec4i(-1)
+            projections = wp.vec4d(center_projection(d00, cell_center), center_projection(d01, cell_center),
+                                   center_projection(d10, cell_center), center_projection(d11, cell_center))
             for edge in range(offsets[cell],offsets[cell+1]):
-                pl = planes[edge]
-                norm = wp.vec3f(float(pl[0]),float(pl[1]),float(pl[2]))
-                off = float(pl[3])-wp.dot(camera.eye,norm)
-                dp = wp.vec4f(wp.dot(d00,norm),wp.dot(d01,norm),wp.dot(d10,norm),wp.dot(d11,norm))
+                adj = spheres[neighbors[edge]]
+                adj_center = wp.vec3f(adj[0], adj[1], adj[2])
+                off = float(planes[edge][3]) - wp.dot(camera.eye, adj_center - cell_center)
+                adj_projections = wp.vec4d(center_projection(d00, adj_center), center_projection(d01, adj_center),
+                                           center_projection(d10, adj_center), center_projection(d11, adj_center))
+                dp = wp.vec4f(adj_projections - projections)
                 for corner in range(4):
                     if dp[corner] > 0.0:
                         t = off/dp[corner]

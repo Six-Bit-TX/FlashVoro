@@ -5,6 +5,9 @@
 #include <math_constants.h>
 extern "C" { __constant__ SeedParams params; }
 static __device__ __forceinline__ float dot3(float3 a, float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+static __device__ __forceinline__ double ray_projection(float4 center, float3 d){
+    return (double(center.x)*d.x + double(center.y)*d.y) + double(center.z)*d.z;
+}
 static __device__ __forceinline__ float4 unpack4(unsigned long long bits){
     float2 xy=__half22float2(*reinterpret_cast<__half2*>(&bits));
     float2 zw=__half22float2(*(reinterpret_cast<__half2*>(&bits)+1));
@@ -40,28 +43,27 @@ template<int SITES>
 static __device__ __forceinline__ float3 walk(int cell,float3 d,float logt=0.f,float3 rgb=make_float3(0.f,0.f,0.f)){
     float3 o=params.eye;
     int count=SITES?SITES:params.nsites;
-    int cycle_anchor = -1;
-    unsigned int step = 0;
     while(cell>=0 && logt>params.stop_logt){
-        // The exit neighbor is fixed for this ray and cell. Rounded planes can
-        // form cycles. Brent's checkpoints at visits 0, 1, 3, 7, ... detect
-        // any such cycle without fetching an additional face or cell.
-        if (cell == cycle_anchor) break;
-        if ((step & (step + 1u)) == 0u) cycle_anchor = cell;
-        ++step;
         int current=cell, winner=-1;
         float near_t=0.f,far_t=1.e10f;
+        float4 s=params.spheres[current];
+        double projection=ray_projection(s,d);
         for(int edge=params.offsets[cell];edge<params.offsets[cell+1];edge++){
-            float4 pl=unpack4(params.planes[edge]);
-            float3 n=make_float3(pl.x,pl.y,pl.z);
-            float dp=dot3(d,n),t=__fdividef(pl.w-dot3(o,n),dp);
-            if(dp>=0.f){if(t<far_t){far_t=t;winner=edge;}}
+            int neighbor=params.neighbors[edge];
+            float4 other=params.spheres[neighbor];
+            // Every exit strictly increases this ray's scalar cell projection.
+            // A dot with independently rounded half-plane normals can form cycles.
+            float dp=float(ray_projection(other,d)-projection);
+            if(dp==0.f)continue;
+            float3 n=make_float3(other.x-s.x,other.y-s.y,other.z-s.z);
+            float offset=unpack4(params.planes[edge]).w;
+            float t=__fdividef(offset-dot3(o,n),dp);
+            if(dp>0.f){if(t<far_t){far_t=t;winner=neighbor;}}
             else near_t=fmaxf(near_t,t);
         }
-        cell=winner<0?-1:params.neighbors[winner];
+        cell=winner;
         float4 ns=unpack4(params.normals[current]);
         if(ns.w<1.e-3f)continue;
-        float4 s=params.spheres[current];
         float3 v=make_float3(s.x-o.x,s.y-o.y,s.z-o.z);
         float r2=s.w*s.w,dist=dot3(v,v);
         if(dist<16.f*r2)continue;

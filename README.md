@@ -41,5 +41,5 @@ Run `./run.sh --help` for all commands. Set `FLASHVORO_PYTHON` to the executable
 
 - [Cell geometry](powerfoam/cell_attributes.py) and [directional appearance](powerfoam/raw_appearance.py) implement the fused forward and backward operations.
 - [Ray preparation](powerfoam/spatial_rays.py) and the [OptiX programs](powerfoam/optix/programs.cu) implement the RTX rendering path.
-- The packaged RTX walk detects cycles that can arise from rounded cell faces and returns the color accumulated up to detection. This guard was added after the original timing runs.
+- The Warp and RTX ray walkers project cell centers onto each ray in double precision. Every exit advances to a center with a strictly larger projection, so a ray cannot revisit a cell. Existing checkpoints retain their packed half-precision face offsets. The original inference timings predate this change.
 - The code derives from [Power Foam](https://github.com/theialab/powerfoam). The packaged training and rendering paths are based on the FlashVoro seven-scene experiment snapshot. See [NOTICE](NOTICE) for source revisions and [LICENSE](LICENSE) for the Apache 2.0 terms. [VoroTracing](https://github.com/zenseact/VoroTracing) is a related renderer and comparison baseline.

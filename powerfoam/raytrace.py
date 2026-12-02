@@ -8,7 +8,7 @@ from .camera import *
 from .texture import *
 from .rendering_math import *
 from .rasterize import VisOptions
-from .ray_inference import make_ray_kernel, pack_ray_scene
+from .ray_inference import center_projection, make_ray_kernel, pack_ray_scene
 from .ray_tiles import make_tile_seed_kernel
 
 
@@ -171,6 +171,7 @@ class RayTracer:
 
                 sphere = all_spheres[prim_idx]
                 center = wp.vec3f(sphere[0], sphere[1], sphere[2])
+                projection = center_projection(ray_d, center)
                 radius = sphere[3]
 
                 hit, t_near, t_far = ray_sphere_intersect(ray_o, ray_d, center, radius)
@@ -187,21 +188,19 @@ class RayTracer:
                 for adj_idx in range(n_adj):
                     current_adj_offset = adj_offset_start + adj_idx
                     adj_point_idx = adjacency[current_adj_offset]
-                    adj_diff = adjacency_diff[current_adj_offset]
-
-                    diff = wp.vec3f(
-                        float(adj_diff[0]), float(adj_diff[1]), float(adj_diff[2])
-                    )
-                    pm_diff = float(adj_diff[3])
-
-                    t_face, dp = ray_pface_intersect_diff(ray_o, ray_d, diff, pm_diff)
-
-                    if dp >= 0.0 and t_face < pt_far:  # and t_face > pt_near
-                        next_prim_idx = int(adj_point_idx)
-                        pt_far = t_face
-
-                    t_far = wp.min(t_face, t_far) if dp >= 0.0 else t_far
-                    t_near = wp.max(t_face, t_near) if dp < 0.0 else t_near
+                    adj = all_spheres[adj_point_idx]
+                    adj_center = wp.vec3f(adj[0], adj[1], adj[2])
+                    dp = float(center_projection(ray_d, adj_center) - projection)
+                    if dp != 0.0:
+                        off = float(adjacency_diff[current_adj_offset][3]) - wp.dot(ray_o, adj_center - center)
+                        t_face = off / dp
+                        if dp > 0.0:
+                            if t_face < pt_far:
+                                next_prim_idx = int(adj_point_idx)
+                                pt_far = t_face
+                            t_far = wp.min(t_face, t_far)
+                        else:
+                            t_near = wp.max(t_face, t_near)
 
                 nsigma = all_nsigmas[prim_idx]
                 prim_normal = wp.vec3f(
