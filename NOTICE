@@ -1,0 +1,17 @@
+FlashVoro
+
+This software includes code from Power Foam by Shrisudhan Govindarajan,
+Daniel Rebain, Dor Verbin, Kwang Moo Yi, Anish Prabhu and Andrea Tagliasacchi.
+Copyright 2026 The PowerFoam Authors. Distributed under the Apache License,
+Version 2.0. The upstream source is https://github.com/theialab/powerfoam
+at commit 96392252ebd0059fe6ca98881b62e12295d9242f.
+
+The FlashVoro source is based on the seven-scene training and rendering
+snapshot ce6a67d6a9a5ccab8ea1ead25c6cf138561aa155. Changes include fused
+Triton geometry and appearance derivatives, a spatial SSIM training option,
+checkpoint and scheduling options, and hardware-assisted traversal with
+spatial ordering and packed directional attributes. This distribution adds
+a standalone demo, dependency bootstrap and headless training workflow.
+
+The optional RTX build consumes NVIDIA OptiX headers and CUDA from external
+installations. Their respective licenses apply to those dependencies.

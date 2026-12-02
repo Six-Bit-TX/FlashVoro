@@ -1,0 +1,113 @@
+// FlashVoro modifications to Power Foam. See NOTICE for attribution.
+#include "params.h"
+#include <optix_device.h>
+#include <cuda_fp16.h>
+#include <math_constants.h>
+extern "C" { __constant__ SeedParams params; }
+static __device__ __forceinline__ float dot3(float3 a, float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+static __device__ __forceinline__ float4 unpack4(unsigned long long bits){
+    float2 xy=__half22float2(*reinterpret_cast<__half2*>(&bits));
+    float2 zw=__half22float2(*(reinterpret_cast<__half2*>(&bits)+1));
+    return make_float4(xy.x,xy.y,zw.x,zw.y);
+}
+static __device__ __forceinline__ float3 point(float3 o,float3 d,float t){
+    return make_float3(o.x+t*d.x,o.y+t*d.y,o.z+t*d.z);
+}
+static __device__ __forceinline__ float weight(float3 p,float4 sh,float scale){
+    float x=p.x-sh.x,y=p.y-sh.y,z=p.z-sh.z;
+    return __expf(scale*(x*x+y*y+z*z));
+}
+template<int SITES>
+static __device__ __forceinline__ void integrate(int cell,float3 d,float lo,float hi,float3& rgb,float& logt){
+    float4 sphere=params.spheres[cell];
+    float sigma=unpack4(params.normals[cell]).w;
+    float delta=-sigma*(hi-lo);
+    float blend=__expf(logt)*(1.f-__expf(delta));logt+=delta;
+    float3 p=point(params.eye,d,lo),color=make_float3(0.f,0.f,0.f);
+    float scale=-10.f/(sphere.w*sphere.w),sum=0.f;
+    int count=SITES?SITES:params.nsites;
+    int base=cell*count;
+    #pragma unroll
+    for(int j=0;j<count;j++){
+        float w=weight(p,unpack4(params.sites[base+j]),scale);
+        const __half* c=reinterpret_cast<const __half*>(params.colors)+3*(base+j);
+        color.x+=w*__half2float(c[0]);color.y+=w*__half2float(c[1]);color.z+=w*__half2float(c[2]);sum+=w;
+    }
+    blend=__fdividef(blend,fmaxf(sum,1.e-20f));
+    rgb.x+=blend*color.x;rgb.y+=blend*color.y;rgb.z+=blend*color.z;
+}
+template<int SITES>
+static __device__ __forceinline__ float3 walk(int cell,float3 d,float logt=0.f,float3 rgb=make_float3(0.f,0.f,0.f)){
+    float3 o=params.eye;
+    int count=SITES?SITES:params.nsites;
+    int cycle_anchor = -1;
+    unsigned int step = 0;
+    while(cell>=0 && logt>params.stop_logt){
+        // The exit neighbor is fixed for this ray and cell. Rounded planes can
+        // form cycles. Brent's checkpoints at visits 0, 1, 3, 7, ... detect
+        // any such cycle without fetching an additional face or cell.
+        if (cell == cycle_anchor) break;
+        if ((step & (step + 1u)) == 0u) cycle_anchor = cell;
+        ++step;
+        int current=cell, winner=-1;
+        float near_t=0.f,far_t=1.e10f;
+        for(int edge=params.offsets[cell];edge<params.offsets[cell+1];edge++){
+            float4 pl=unpack4(params.planes[edge]);
+            float3 n=make_float3(pl.x,pl.y,pl.z);
+            float dp=dot3(d,n),t=__fdividef(pl.w-dot3(o,n),dp);
+            if(dp>=0.f){if(t<far_t){far_t=t;winner=edge;}}
+            else near_t=fmaxf(near_t,t);
+        }
+        cell=winner<0?-1:params.neighbors[winner];
+        float4 ns=unpack4(params.normals[current]);
+        if(ns.w<1.e-3f)continue;
+        float4 s=params.spheres[current];
+        float3 v=make_float3(s.x-o.x,s.y-o.y,s.z-o.z);
+        float r2=s.w*s.w,dist=dot3(v,v);
+        if(dist<16.f*r2)continue;
+        float along=dot3(v,d),det=along*along-(dist-r2);
+        if(det<0.f)continue;
+        float root=sqrtf(det);
+        near_t=fmaxf(near_t,along-root);far_t=fminf(far_t,along+root);
+        if(near_t>=far_t)continue;
+        float3 norm=make_float3(ns.x,ns.y,ns.z);
+        float dp=dot3(norm,d),off=dot3(norm,v);
+        float sample=dp>=0.f?near_t:fmaxf(near_t,__fdividef(off,dp));
+        float3 p=point(o,d,sample);
+        float sumw=0.f,sumh=0.f,scale=-10.f/r2;
+        int base=current*count;
+        #pragma unroll
+        for(int j=0;j<count;j++){
+            float4 sh=unpack4(params.sites[base+j]);
+            float w=weight(p,sh,scale);sumw+=w;sumh+=w*sh.w;
+        }
+        float surface=__fdividef(off+__fdividef(sumh,fmaxf(sumw,1.e-20f)),dp);
+        if(dp>=0.f)far_t=fminf(far_t,surface);else near_t=fmaxf(near_t,surface);
+        if(near_t>=far_t)continue;
+        integrate<SITES>(current,d,near_t,far_t,rgb,logt);
+    }
+    return rgb;
+}
+extern "C" __global__ void __raygen__seed(){
+    uint3 pix=optixGetLaunchIndex();
+    float u=2.0f*pix.x/(params.width-1)-1.0f, v=1.0f-2.0f*pix.y/(params.height-1);
+    float3 d=make_float3(u*params.right.x+v*params.up.x+params.forward.x,
+                         u*params.right.y+v*params.up.y+params.forward.y,
+                         u*params.right.z+v*params.up.z+params.forward.z);
+    float inv=rsqrtf(dot3(d,d));
+    d.x*=inv; d.y*=inv; d.z*=inv;
+    int pixel=pix.y*params.width+pix.x;
+    unsigned index=~0u;
+    optixTrace(params.geometry,params.eye,d,0.f,1.e10f,0.f,255,OPTIX_RAY_FLAG_NONE,0,1,0,index);
+    params.image[pixel]=params.nsites==8?walk<8>((int)index,d):walk<0>((int)index,d);
+}
+extern "C" __global__ void __miss__seed(){}
+extern "C" __global__ void __anyhit__distance(){
+    float4 s=params.spheres[params.ids[optixGetPrimitiveIndex()]];
+    float3 o=optixGetObjectRayOrigin();
+    float3 v=make_float3(s.x-o.x,s.y-o.y,s.z-o.z);
+    if(dot3(v,v)<16.f*s.w*s.w)optixIgnoreIntersection();
+}
+extern "C" __global__ void __closesthit__seed(){
+    optixSetPayload_0(params.ids[optixGetPrimitiveIndex()]);
+}
