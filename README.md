@@ -10,7 +10,7 @@ From the repository root on a Linux x86-64 machine with an NVIDIA GPU and a driv
 ./run.sh
 ```
 
-The launcher creates a local Python environment and installs CUDA-enabled PyTorch and the runtime dependencies on first use. It needs Python 3.10–3.12 with `venv`, internet access for the first installation, and space for the PyTorch CUDA wheels. The reference workstation uses Python 3.10 and an RTX PRO 6000 Blackwell.
+The launcher creates a local Python environment and installs CUDA-enabled PyTorch and the runtime dependencies on first use. It needs Python 3.10–3.12 with `venv` and matching development headers, a C compiler for Triton, internet access for the first installation, and space for the PyTorch CUDA wheels. The reference workstation uses Python 3.10 and an RTX PRO 6000 Blackwell.
 
 The demo generates a 240-cell torus, optimizes its geometry and appearance for 16 steps, and writes the target, before/after renders, learned checkpoint and metrics to `output/demo/`. Open `output/demo/raster.png` to see the result. The JSON includes the initial and final image loss and the size of the parameter updates.
 
