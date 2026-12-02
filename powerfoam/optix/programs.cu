@@ -39,31 +39,58 @@ static __device__ __forceinline__ void integrate(int cell,float3 d,float lo,floa
     blend=__fdividef(blend,fmaxf(sum,1.e-20f));
     rgb.x+=blend*color.x;rgb.y+=blend*color.y;rgb.z+=blend*color.z;
 }
-template<int SITES>
-static __device__ __forceinline__ float3 walk(int cell,float3 d,float logt=0.f,float3 rgb=make_float3(0.f,0.f,0.f)){
+template<int SITES, bool EXACT>
+static __device__ __forceinline__ bool walk(int cell,float3 d,float3& result){
     float3 o=params.eye;
+    float3 rgb=make_float3(0.f,0.f,0.f);
+    float logt=0.f;
     int count=SITES?SITES:params.nsites;
+    int cycle_anchor=-1;
+    unsigned int visit=0;
     while(cell>=0 && logt>params.stop_logt){
-        int current=cell, winner=-1;
+        int current=cell;
         float near_t=0.f,far_t=1.e10f;
-        float4 s=params.spheres[current];
-        double projection=ray_projection(s,d);
-        for(int edge=params.offsets[cell];edge<params.offsets[cell+1];edge++){
-            int neighbor=params.neighbors[edge];
-            float4 other=params.spheres[neighbor];
-            // Every exit strictly increases this ray's scalar cell projection.
-            // A dot with independently rounded half-plane normals can form cycles.
-            float dp=float(ray_projection(other,d)-projection);
-            if(dp==0.f)continue;
-            float3 n=make_float3(other.x-s.x,other.y-s.y,other.z-s.z);
-            float offset=unpack4(params.planes[edge]).w;
-            float t=__fdividef(offset-dot3(o,n),dp);
-            if(dp>0.f){if(t<far_t){far_t=t;winner=neighbor;}}
-            else near_t=fmaxf(near_t,t);
+        int first=params.offsets[current],end=params.offsets[current+1];
+        if(EXACT){
+            float4 s=params.spheres[current];
+            double projection=ray_projection(s,d);
+            cell=-1;
+            for(int edge=first;edge<end;++edge){
+                int neighbor=params.neighbors[edge];
+                float4 other=params.spheres[neighbor];
+                // Every exit strictly increases the center's ray projection.
+                float dp=float(ray_projection(other,d)-projection);
+                if(dp==0.f)continue;
+                float3 n=make_float3(other.x-s.x,other.y-s.y,other.z-s.z);
+                float offset=unpack4(params.planes[edge]).w;
+                float t=__fdividef(offset-dot3(o,n),dp);
+                if(dp>0.f){if(t<far_t){far_t=t;cell=neighbor;}}
+                else near_t=fmaxf(near_t,t);
+            }
+        }else{
+            // For a fixed ray, a cell always has the same packed successor.
+            // Brent's anchors at visits 0,1,3,7,... catch a cycle of any length.
+            if(current==cycle_anchor)return false;
+            if((visit&(visit+1u))==0u)cycle_anchor=current;
+            ++visit;
+            int winner=-1;
+            bool ambiguous=false;
+            for(int edge=first;edge<end;++edge){
+                float4 plane=unpack4(params.planes[edge]);
+                float3 n=make_float3(plane.x,plane.y,plane.z);
+                float dp=dot3(d,n);
+                // Rounded parallel or collapsed normals cannot classify the face.
+                ambiguous |= dp==0.f;
+                float t=__fdividef(plane.w-dot3(o,n),dp);
+                if(dp>0.f){if(t<far_t){far_t=t;winner=edge;}}
+                else near_t=fmaxf(near_t,t);
+            }
+            if(ambiguous)return false;
+            cell=winner<0?-1:params.neighbors[winner];
         }
-        cell=winner;
         float4 ns=unpack4(params.normals[current]);
         if(ns.w<1.e-3f)continue;
+        float4 s=params.spheres[current];
         float3 v=make_float3(s.x-o.x,s.y-o.y,s.z-o.z);
         float r2=s.w*s.w,dist=dot3(v,v);
         if(dist<16.f*r2)continue;
@@ -88,8 +115,28 @@ static __device__ __forceinline__ float3 walk(int cell,float3 d,float logt=0.f,f
         if(near_t>=far_t)continue;
         integrate<SITES>(current,d,near_t,far_t,rgb,logt);
     }
+    result=rgb;
+    return true;
+}
+
+// Keep the infrequent full-ray recovery out of the hot packed walk.
+template<int SITES>
+static __device__ __noinline__ float3 recover_exact(int seed, float3 direction){
+    float3 rgb;
+    walk<SITES,true>(seed,direction,rgb);
     return rgb;
 }
+
+template<int SITES>
+static __device__ __forceinline__ float3 render_ray(int seed,float3 d){
+    float3 rgb;
+    if(!walk<SITES,false>(seed,d,rgb)){
+        // Discard all provisional opacity and color, including any repeated visits.
+        rgb=recover_exact<SITES>(seed,d);
+    }
+    return rgb;
+}
+
 extern "C" __global__ void __raygen__seed(){
     uint3 pix=optixGetLaunchIndex();
     float u=2.0f*pix.x/(params.width-1)-1.0f, v=1.0f-2.0f*pix.y/(params.height-1);
@@ -101,7 +148,7 @@ extern "C" __global__ void __raygen__seed(){
     int pixel=pix.y*params.width+pix.x;
     unsigned index=~0u;
     optixTrace(params.geometry,params.eye,d,0.f,1.e10f,0.f,255,OPTIX_RAY_FLAG_NONE,0,1,0,index);
-    params.image[pixel]=params.nsites==8?walk<8>((int)index,d):walk<0>((int)index,d);
+    params.image[pixel]=params.nsites==8?render_ray<8>((int)index,d):render_ray<0>((int)index,d);
 }
 extern "C" __global__ void __miss__seed(){}
 extern "C" __global__ void __anyhit__distance(){

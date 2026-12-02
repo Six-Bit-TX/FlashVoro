@@ -37,9 +37,11 @@ Use `configs/mipnerf360_indoor.yaml` for Bonsai, Counter, Kitchen and Room. The 
 
 Run `./run.sh --help` for all commands. Set `FLASHVORO_PYTHON` to the executable of an already prepared environment to skip installation, or `PYTHON` to select the interpreter used to create `.venv`.
 
+On the 24k Garden checkpoint, RTX rendering of 24 held-out views at 1297 × 840 on an RTX PRO 6000 Blackwell averaged 825.9 FPS with packed traversal and cycle recovery. Revision `4e5eeeb` averaged 179.4 FPS on the same checkpoint and cameras. Each version ran twice, with five timed sweeps after warm-up per run. PSNR changed from 26.584 to 26.544 dB, SSIM from 0.83559 to 0.83371, and LPIPS from 0.15144 to 0.15316.
+
 ## Implementation and attribution
 
 - [Cell geometry](powerfoam/cell_attributes.py) and [directional appearance](powerfoam/raw_appearance.py) implement the fused forward and backward operations.
 - [Ray preparation](powerfoam/spatial_rays.py) and the [OptiX programs](powerfoam/optix/programs.cu) implement the RTX rendering path.
-- The Warp and RTX ray walkers project cell centers onto each ray in double precision. Every exit advances to a center with a strictly larger projection, so a ray cannot revisit a cell. Existing checkpoints retain their packed half-precision face offsets. The original inference timings predate this change.
+- The RTX walker tests packed FP16 face planes and loads the neighbor index for the winning exit. It checks for repeated cells with Brent's cycle detector. On a detected cycle or a zero projected face normal, it discards the ray's provisional color and opacity and restarts from the same sphere hit. The recovery walk and the Warp walker use strictly increasing double-precision center projections. On ordinary rays, FP16 intersections can give different colors from the recovery walk.
 - The code derives from [Power Foam](https://github.com/theialab/powerfoam). The packaged training and rendering paths are based on the FlashVoro seven-scene experiment snapshot. See [NOTICE](NOTICE) for source revisions and [LICENSE](LICENSE) for the Apache 2.0 terms. [VoroTracing](https://github.com/zenseact/VoroTracing) is a related renderer and comparison baseline.
