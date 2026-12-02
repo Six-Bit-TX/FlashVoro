@@ -55,9 +55,13 @@ prepare_environment() {
             [[ -n $base ]] || die 'Install Python 3.10, 3.11 or 3.12 with venv support, or set PYTHON to its executable.'
             "$base" -m venv .venv || die "Could not create .venv with $base. Check that its venv and ensurepip modules are installed."
         fi
+        # Older pip versions can reject differing hyphen/underscore spellings
+        # in the PyTorch index's dependency metadata.
+        package_index=${PIP_INDEX_URL:-https://pypi.org/simple}
+        "$python" -m pip install --index-url "$package_index" pip==25.3
         "$python" -m pip install --index-url https://download.pytorch.org/whl/cu128 \
             torch==2.9.1 torchvision==0.24.1
-        "$python" -m pip install -r requirements.txt
+        "$python" -m pip install --index-url "$package_index" -r requirements.txt
         printf '%s\n' "$signature" > .venv/.flashvoro-ready
     ) 9>.venv/.flashvoro-install.lock
 }
