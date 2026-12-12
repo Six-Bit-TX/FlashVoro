@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141a17">
   <meta name="description" content="FlashVoro trains textured power cells with fused GPU kernels and renders them with hardware ray tracing. Research by Tianyu Xiong, Rui Li, and Jiaqi Yang.">
-  <meta property="og:title" content="FlashVoro">
-  <meta property="og:description" content="Fast and Memory-Efficient Training and Inference for Power Foam">
+  <meta property="og:title" content="FlashVoro: Efficient Training and Inference for Power Foam">
+  <meta property="og:description" content="Efficient Training and Inference for Power Foam">
   <meta property="og:type" content="website">
-  <title>FlashVoro — Fast and Memory-Efficient Training and Inference for Power Foam</title>
+  <meta property="og:image" content="https://six-bit-tx.github.io/FlashVoro/assets/teaser-ssim.webp">
+  <link rel="canonical" href="https://six-bit-tx.github.io/FlashVoro/">
+  <title>FlashVoro — Efficient Training and Inference for Power Foam</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -24,10 +26,10 @@
     <div class="wrap intro-grid">
       <div class="identity">
         <h1 id="project-title">Flash<span>Voro</span></h1>
-        <p class="subtitle">Fast and Memory-Efficient Training and Inference for Power Foam</p>
+        <p class="subtitle">Efficient Training and Inference for Power Foam</p>
         <p class="authors">Tianyu Xiong<sup>1</sup><span>, </span>Rui Li<sup>2</sup><span>, </span>Jiaqi Yang<sup>1</sup></p>
         <p class="affiliations"><span><sup>1</sup> Northwestern Polytechnical University</span><span><sup>2</sup> King Abdullah University of Science and Technology</span></p>
-        <div class="actions"><a class="button primary" href="assets/FlashVoro.pdf">Read paper <span>PDF</span></a><a class="button secondary" href="https://github.com/Six-Bit-TX/FlashVoro/tree/fast-packed-ray-recovery">View code</a></div>
+        <div class="actions"><a class="button primary" href="assets/FlashVoro.pdf">Read paper <span>PDF</span></a><a class="button secondary" href="https://arxiv.org/abs/2612.10391">arXiv</a><a class="button secondary" href="https://github.com/Six-Bit-TX/FlashVoro">Official code</a></div>
       </div>
       <div class="viewer">
         <fieldset class="scenes">
@@ -55,15 +57,24 @@
     </div>
   </section>
   <section class="section wrap" id="method" aria-labelledby="method-title">
-    <div class="section-intro"><h2 id="method-title">Method</h2><p>Power Foam learns textured cells that share faces. FlashVoro changes how gradients are accumulated during training and how a ray reaches its first occupied cell at inference.</p></div>
-    <div class="method-steps">
-      <article><h3>Fused backward kernels</h3><p>The appearance kernel recomputes directional weights at each texture site. The geometry kernel sums derivatives within each cell. Both avoid writing large intermediate tensors. Peak memory for the full training run can still increase.</p></article>
-      <article><h3>RTX sphere entry</h3><p>The renderer packs cell faces for traversal and fetches a neighbor index after it has chosen the exit. An OptiX query finds the first eligible support sphere, letting a ray skip empty cells between the eye and the scene.</p></article>
-    </div>
-    <figure class="diagram"><a href="assets/entry.webp" aria-label="Open the ray entry diagram at full size"><img src="assets/entry.webp" width="1248" height="370" loading="lazy" alt="Two diagrams follow the same ray. Power Foam walks through empty cells from the eye. FlashVoro skips directly to the first intersected support sphere, then begins its cell walk."></a>
-      <figcaption>Two starting points for the same ray. Close to or inside a support sphere, the chosen start can change the visible color.</figcaption>
+    <div class="section-intro"><h2 id="method-title">Method</h2><p>Power Foam learns textured cells that share faces. FlashVoro changes how gradients are accumulated during training and where each ray begins its cell walk at inference.</p></div>
+    <article class="method-block">
+      <h3>Fused backward kernels</h3>
+      <p>The appearance kernel recomputes directional weights at each texture site. The geometry kernel accumulates contributions from that cell’s sites before writing its shared gradients. On one fixed Garden view the full backward pass takes 15.01 ms, down from 51.86 ms.</p>
+      <figure class="diagram">
+      <a href="assets/backward.webp" aria-label="Open full-size figure: Measured gradients and two computation paths for a Kitchen training view."><img src="assets/backward.webp" width="2000" height="1126" loading="lazy" decoding="async" alt="Measured gradients and two computation paths for a Kitchen training view."></a>
+      <figcaption>The amber cylinders mark intermediates written to GPU memory by the staged implementation. Follow the teal arrows from the rasterizer output to the gradients of the lobe, site and cell parameters. The maps show the same boxed Kitchen crop.</figcaption>
     </figure>
-    <div class="trace-panel"><div><h3>Time spent tracing</h3><p>Mean GPU time on the same Kitchen and Garden cameras. Comparing the two eye-entry paths isolates the change in the marcher.</p></div>
+    </article>
+    <article class="method-block">
+      <h3>RTX sphere entry</h3>
+      <p>A single OptiX query per primary ray locates the first eligible support sphere. The renderer begins its cell walk there and reads a neighbor index only after selecting an exit face.</p>
+      <figure class="diagram">
+      <a href="assets/entry.webp" aria-label="Open full-size figure: Power Foam walks from the camera through empty cells. FlashVoro queries support spheres and begins the same cell walk at the first eligible hit."><img src="assets/entry.webp" width="1700" height="504" loading="lazy" decoding="async" alt="Power Foam walks from the camera through empty cells. FlashVoro queries support spheres and begins the same cell walk at the first eligible hit."></a>
+      <figcaption>On Kitchen and Garden, sphere entry reduces mean visits from 33.91 to 14.92 cells per ray with the same marcher. Close to a surface, the eligibility filter can change which foreground cell is visible.</figcaption>
+    </figure>
+    </article>
+    <div class="trace-panel"><div><h3>Time spent tracing</h3><p>Mean GPU time on the same Kitchen and Garden cameras. The released eye-entry path includes per-view geometry assembly. The last two rows isolate the effect of the starting cell by using the same packed marcher.</p></div>
       <dl class="timings">
         <div><dt>Released marcher, eye entry</dt><dd><span class="meter"><i style="--fraction:100%"></i></span>5.541 ms</dd></div>
         <div><dt>Packed marcher, eye entry</dt><dd><span class="meter"><i style="--fraction:29.36%"></i></span>1.627 ms</dd></div>
@@ -74,6 +85,10 @@
   <section class="results section" id="results" aria-labelledby="results-title">
     <div class="wrap">
       <div class="section-intro"><h2 id="results-title">Results</h2><p>Across 11 scenes, VoroTracing takes 3.59 times as long to train as FlashVoro and released Power Foam takes 2.74 times as long. FlashVoro renders at 1.41 and 5.41 times their respective native frame rates.</p></div>
+      <figure class="diagram">
+      <a href="assets/teaser-ssim.webp" aria-label="Open full-size figure: Held-out Kitchen crops and two plots of training cost and rendering quality versus speed. FlashVoro and 3DGS form the SSIM–FPS frontier."><img src="assets/teaser-ssim.webp" width="2400" height="952" loading="lazy" decoding="async" alt="Held-out Kitchen crops and two plots of training cost and rendering quality versus speed. FlashVoro and 3DGS form the SSIM–FPS frontier."></a>
+      <figcaption>The five methods with results on all 11 scenes are plotted here. Better results lie toward the upper right in both plots. FlashVoro averages 0.8435 SSIM and 943 FPS, compared with VoroTracing’s 0.8419 SSIM. The training plot reports the largest live PyTorch allocation during 100 updates replayed from a final checkpoint, after 20 warm-up updates.</figcaption>
+    </figure>
       <div class="table-scroll" role="region" aria-label="Benchmark comparison" tabindex="0">
         <table><caption>Relative speed and held-out quality on one RTX PRO 6000 Blackwell</caption>
           <thead><tr><th scope="col">Method</th><th scope="col">Training time <span>relative to FlashVoro</span></th><th scope="col">FlashVoro FPS <span>relative to method FPS</span></th><th scope="col">LPIPS <span>lower is better</span></th></tr></thead>
@@ -81,9 +96,30 @@
         </table>
       </div>
       <p class="table-note">The speed ratios use scene means. VoroTracing achieves the lowest mean LPIPS of these three methods. The paper reports per-dataset results and comparisons with 3DGS, 3DGRT and Radiant Foam.</p>
+      <p class="table-note">In four dataset groups, FlashVoro’s largest late-training replay peak is 32.8–33.5% lower than released Power Foam’s. The sampled GPU memory peak of the entire training process decreases in two groups and increases in two.</p>
+      <div class="quality-block">
+        <h3>Where quality differs</h3>
+        <figure class="diagram">
+      <a href="assets/qualitative-patches.webp" aria-label="Open full-size figure: Matched photographic and rendered crops from Kitchen, Garden and Playroom. Each method crop is labeled with its LPIPS score."><img src="assets/qualitative-patches.webp" width="2300" height="1539" loading="lazy" decoding="async" alt="Matched photographic and rendered crops from Kitchen, Garden and Playroom. Each method crop is labeled with its LPIPS score."></a>
+      <figcaption>The first three rows show the largest local LPIPS advantage for FlashVoro over the best of 3DGS, Radiant Foam, VoroTracing and Power Foam in each scene. The last row is the Garden crop nearest the median margin after adding 3DGRT. Across all 3,865 crops, FlashVoro beats all five baselines by at least 0.020 LPIPS on 98.</figcaption>
+    </figure>
+        <details class="failure"><summary>Near-camera visibility on Kitchen</summary>
+          <figure class="diagram">
+      <a href="assets/near-camera.webp" aria-label="Open full-size figure: Two views of a toy bulldozer compare photographs, the training raster and replays of two RTX paths. The corrected path removes a dark foreground patch."><img src="assets/near-camera.webp" width="1800" height="656" loading="lazy" decoding="async" alt="Two views of a toy bulldozer compare photographs, the training raster and replays of two RTX paths. The corrected path removes a dark foreground patch."></a>
+      <figcaption>In these two held-out views, applying the training rasterizer’s near-plane rule removes a dark foreground patch from the original RTX replay. The CPU replay samples every fourth pixel on each axis. The PSNR values use that grid.</figcaption>
+    </figure>
+        </details>
+      </div>
     </div>
   </section>
-  <section class="section wrap cite" id="citation" aria-labelledby="citation-title"><h2 id="citation-title">Citation</h2><p>Tianyu Xiong, Rui Li, and Jiaqi Yang. 2026. <a href="assets/FlashVoro.pdf"><cite>FlashVoro: Fast and Memory-Efficient Training and Inference for Power Foam.</cite></a> Preprint.</p></section>
+  <section class="section wrap cite" id="citation" aria-labelledby="citation-title"><h2 id="citation-title">Citation</h2><div>
+    <p>Tianyu Xiong, Rui Li, and Jiaqi Yang. 2026. <cite>FlashVoro: Efficient Training and Inference for Power Foam.</cite> <a href="https://arxiv.org/abs/2612.10391">arXiv:2612.10391</a>.</p>
+    <p class="source-link"><a href="assets/FlashVoro-arXiv.zip" download>Download the paper’s LaTeX source (ZIP)</a></p>
+    </div></section>
+  <section class="wrap credits" aria-labelledby="credits-title">
+    <h2 id="credits-title">Visualization credits</h2>
+    <p>Kitchen and Garden photographs are from Barron et al.’s <a href="https://jonbarron.info/mipnerf360/">Mip-NeRF 360</a>. Playroom is from Hedman et al.’s <a href="https://doi.org/10.1145/3272127.3275084">Deep Blending</a>. The renderings, gradient maps and comparison figures come from the FlashVoro experiments. FlashVoro builds on <a href="https://github.com/theialab/powerfoam">Power Foam</a>.</p>
+  </section>
 </main>
 <footer><div class="wrap"><a class="wordmark" href="#main"><span class="mark" aria-hidden="true"></span>FlashVoro</a><a href="https://github.com/Six-Bit-TX/FlashVoro">GitHub repository</a></div></footer>
 </body>
