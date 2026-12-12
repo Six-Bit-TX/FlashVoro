@@ -1,6 +1,30 @@
 # FlashVoro
 
+Official implementation of **FlashVoro: Efficient Training and Inference for Power Foam**, by Tianyu Xiong, Rui Li, and Jiaqi Yang.
+
+[Project website](https://six-bit-tx.github.io/FlashVoro/) · [arXiv](https://arxiv.org/abs/2612.10391) · [Latest manuscript (PDF)](https://six-bit-tx.github.io/FlashVoro/assets/FlashVoro.pdf) · [LaTeX source archive](https://six-bit-tx.github.io/FlashVoro/assets/FlashVoro-arXiv.zip)
+
 FlashVoro trains textured Power Foam cells with fused GPU geometry and appearance kernels. Its RTX renderer uses support spheres to find the start of each ray, then follows the neighboring cells. The package includes a procedural demo, scene training, held-out image evaluation and a moving-camera benchmark.
+
+## Performance
+
+The paper evaluates 11 scenes from Mip-NeRF 360, Deep Blending, and Tanks and Temples on one NVIDIA RTX PRO 6000 Blackwell. Each scene has equal weight. Training time covers each method’s full training command, and FPS measures its native renderer on held-out views.
+
+| Method | Training, min/scene ↓ | Render FPS ↑ | SSIM ↑ | LPIPS ↓ |
+| --- | ---: | ---: | ---: | ---: |
+| 3DGS | 12.40 | 239 | 0.8706 | 0.245 |
+| 3DGRT | 38.22 | 87 | 0.8610 | 0.248 |
+| VoroTracing | 42.77 | 668 | 0.8419 | 0.256 |
+| Power Foam (RT) | 32.69 | 174 | 0.8219 | 0.295 |
+| **FlashVoro** | **11.93** | **943** | **0.8435** | **0.266** |
+
+VoroTracing and released Power Foam take 3.59× and 2.74× as long to train as FlashVoro, respectively. FlashVoro renders at 1.41× and 5.41× their native frame rates. VoroTracing achieves lower mean LPIPS. Radiant Foam completed 10 of the 11 scenes and is included in the paper’s per-dataset results.
+
+The optimized RTX walker used for the fast traversal benchmark is available on the [fast-packed-ray-recovery branch](https://github.com/Six-Bit-TX/FlashVoro/tree/fast-packed-ray-recovery).
+
+[![Held-out Kitchen photograph and matched crops, with training time versus replay VRAM and native FPS versus held-out SSIM](https://six-bit-tx.github.io/FlashVoro/assets/teaser-ssim.webp)](https://six-bit-tx.github.io/FlashVoro/assets/teaser-ssim.webp)
+
+*Figure 1 from the FlashVoro paper.* The plots compare the five methods with complete results. VRAM is the largest scene peak in live PyTorch tensor allocation over 100 updates replayed from each final checkpoint, after 20 warm-up updates. The FlashVoro authors prepared the visualization from their benchmark runs. The Kitchen reference photograph is from Barron et al.’s [Mip-NeRF 360 dataset](https://jonbarron.info/mipnerf360/). The matched rendered crops are from FlashVoro and [VoroTracing](https://github.com/zenseact/VoroTracing).
 
 ## Run the demo
 
